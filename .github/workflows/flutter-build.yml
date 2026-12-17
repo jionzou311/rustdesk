@@ -161,6 +161,7 @@ jobs:
     uses: ./.github/workflows/bridge.yml
     with:
       use-cache: ${{ !inputs.upload-artifact }}
+    secrets: inherit
 
   build-RustDeskTempTopMostWindow:
     needs: [validate-update-metadata-keys]
@@ -183,6 +184,7 @@ jobs:
       configuration: Release
       platform: ${{ matrix.job.platform }}
       target_version: Windows10
+    secrets: inherit
 
   build-for-windows-flutter:
     name: ${{ matrix.job.target }}
