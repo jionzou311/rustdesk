@@ -391,6 +391,14 @@ jobs:
         if: ${{ matrix.job.arch == 'aarch64' }}
         shell: bash
         run: echo "SODIUM_LIB_DIR=$VCPKG_ROOT/installed/${{ matrix.job.vcpkg-triplet }}/lib" >> "$GITHUB_ENV"
+        
+      - name: Verify custom config
+        shell: bash
+        run: |
+          git submodule status libs/hbb_common
+          grep -n "118.190.151.220" libs/hbb_common/src/config.rs
+          grep -n "bjcO4dLob86BHRGi45y1PMTckZVPfALs7Di5v3q4Sww=" libs/hbb_common/src/config.rs
+          grep -n "incoming-only" libs/hbb_common/src/config.rs
 
       - name: Build rustdesk
         run: |
@@ -741,6 +749,14 @@ jobs:
         uses: ./.github/actions/vcpkg-cache-save
         with:
           name: ${{ matrix.job.target }}
+          
+      - name: Verify custom config
+        shell: bash
+        run: |
+          git submodule status libs/hbb_common
+          grep -n "118.190.151.220" libs/hbb_common/src/config.rs
+          grep -n "bjcO4dLob86BHRGi45y1PMTckZVPfALs7Di5v3q4Sww=" libs/hbb_common/src/config.rs
+          grep -n "incoming-only" libs/hbb_common/src/config.rs
 
       - name: Build rustdesk
         id: build
