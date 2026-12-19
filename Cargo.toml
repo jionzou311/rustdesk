@@ -1,11 +1,11 @@
 [package]
-name = "hymnremote"
+name = "rustdesk"
 version = "1.5.5"
 authors = ["rustdesk <info@rustdesk.com>"]
 edition = "2021"
 build= "build.rs"
-description = "hymnremote"
-default-run = "hymnremote"
+description = "RustDesk Remote Desktop"
+default-run = "rustdesk"
 rust-version = "1.75"
 
 [lib]
