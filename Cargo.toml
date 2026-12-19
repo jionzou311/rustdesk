@@ -1,11 +1,11 @@
 [package]
-name = "汇美维修远程工具"
+name = "hymnremote"
 version = "1.5.5"
 authors = ["rustdesk <info@rustdesk.com>"]
 edition = "2021"
 build= "build.rs"
-description = "汇美维修远程工具"
-default-run = "汇美维修远程工具"
+description = "hymnremote"
+default-run = "hymnremote"
 rust-version = "1.75"
 
 [lib]
