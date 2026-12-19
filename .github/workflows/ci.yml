@@ -111,6 +111,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SUBMODULE_TOKEN }}
 
     - name: Install prerequisites
       shell: bash
