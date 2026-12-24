@@ -2198,6 +2198,27 @@ pub mod sessions {
         sessions.len()
     }
 
+    /// Tells every connected session to close and waits, for all of them together and at most
+    /// `timeout`, until each has finished closing.
+    ///
+    /// For an app that is about to exit: once the process is gone, nothing tells a peer reached
+    /// over UDP (WebRTC, KCP) that the session ended, and it keeps the connection until its own
+    /// timeout.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn close_connected_and_wait(timeout: std::time::Duration) {
+        let is_connected =
+            |s: &FlutterSession| s.connection_round_state.lock().unwrap().is_connected();
+        let sessions: Vec<FlutterSession> =
+            get_sessions().into_iter().filter(is_connected).collect();
+        for s in sessions.iter() {
+            s.close();
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        while sessions.iter().any(is_connected) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// Check if removing a session by session_id would result in removing the entire peer.
     ///
     /// Returns:
@@ -2453,6 +2474,65 @@ pub mod sessions {
             } else {
                 options.remove(option);
             }
+        }
+
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[test]
+        fn exit_waits_once_for_all_connected_sessions_and_never_past_the_limit() {
+            use std::time::{Duration, Instant};
+            // Stands in for a session's network loop: it finishes `closes_after` after being told
+            // to close, or never.
+            let add = |id: &str, connected: bool, closes_after: Option<Duration>| {
+                let session = FlutterSession::default();
+                let mut lc = session.lc.write().unwrap();
+                lc.initialize(id.into(), ConnType::DEFAULT_CONN, None, false, None, None, None, "");
+                drop(lc);
+                let (tx, mut rx) = mpsc::unbounded_channel();
+                *session.sender.write().unwrap() = Some(tx);
+                if connected {
+                    session.connection_round_state.lock().unwrap().set_connected();
+                }
+                let key = (id.to_owned(), ConnType::DEFAULT_CONN);
+                SESSIONS.write().unwrap().insert(key, session.clone());
+                std::thread::spawn(move || {
+                    let told = matches!(rx.blocking_recv(), Some(Data::Close));
+                    if let (true, Some(delay)) = (told, closes_after) {
+                        std::thread::sleep(delay);
+                        session.connection_round_state.lock().unwrap().set_disconnected(0);
+                    }
+                    told
+                })
+            };
+            let remove = |id: &str| {
+                let key = (id.to_owned(), ConnType::DEFAULT_CONN);
+                // Dropping the sender ends the stand-in loop of a session that was never told to close.
+                if let Some(session) = SESSIONS.write().unwrap().remove(&key) {
+                    session.sender.write().unwrap().take();
+                }
+            };
+
+            let slow = Duration::from_millis(500);
+            let a = add("exit-test-a", true, Some(slow));
+            let b = add("exit-test-b", true, Some(slow));
+            let connecting = add("exit-test-c", false, None);
+            let start = Instant::now();
+            close_connected_and_wait(Duration::from_secs(10));
+            let waited = start.elapsed();
+            assert!(waited >= slow && waited < slow * 2, "{waited:?}");
+            for id in ["exit-test-a", "exit-test-b", "exit-test-c"] {
+                remove(id);
+            }
+            assert!(a.join().unwrap() && b.join().unwrap());
+            assert!(!connecting.join().unwrap());
+
+            let stuck = add("exit-test-d", true, None);
+            let limit = Duration::from_millis(200);
+            let start = Instant::now();
+            close_connected_and_wait(limit);
+            let waited = start.elapsed();
+            assert!(waited >= limit && waited < limit * 5, "{waited:?}");
+            remove("exit-test-d");
+            assert!(stuck.join().unwrap());
         }
     }
 }

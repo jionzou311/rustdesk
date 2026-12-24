@@ -2890,6 +2890,9 @@ Future<void> onActiveWindowChanged() async {
   if (rustDeskWinManager.getActiveWindows().isEmpty) {
     // close all sub windows
     try {
+      // The app exits below. Sessions that are still open are told to close and waited for
+      // first: over UDP nothing else tells the peer, which keeps the connection until it times out.
+      await bind.mainSetCommon(key: 'close-sessions-before-exit', value: '');
       if (isLinux) {
         await Future.wait([
           saveWindowPosition(WindowType.Main),

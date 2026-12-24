@@ -3038,6 +3038,11 @@ pub fn main_set_common(_key: String, _value: String) {
             );
         });
     }
+    // The UI calls this right before the app exits and waits for it.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if _key == "close-sessions-before-exit" {
+        sessions::close_connected_and_wait(std::time::Duration::from_millis(1500));
+    }
 }
 
 pub fn session_set_common(session_id: SessionID, key: String, value: String) {
