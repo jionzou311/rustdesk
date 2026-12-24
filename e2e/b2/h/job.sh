@@ -33,6 +33,8 @@ ab-first)
   ;;
 ab-rest)
   REP0=1 e2e/rw.sh results.jsonl "$PA" "$AB" "down up" $((${ROUNDS:-3} - 1)) $MB
+  # not one of the three profiles under test: loss together with reordering, two rounds
+  e2e/rw.sh results.jsonl "heavy=delay 50ms 10ms loss 3%" "$AB" "down up" 2 $MB
   ;;
 interop-first)
   # the change on one side only: as the controller of a release host, and as the host of a release controller
