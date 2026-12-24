@@ -1,0 +1,121 @@
+# Throwaway: file transfers and sessions over WebRTC between builds of one master commit without and with a one-line
+# change to libs/hbb_common, and against the 1.5.5 release. Both peers run in containers on this runner with netem
+# between them; only the rendezvous server is elsewhere. Its address and key arrive encrypted and the results leave
+# encrypted (see e2e/b2/secret.sh). Nothing is signed or published.
+name: b2 linux
+
+on:
+  push:
+    branches: [e2e/b2-runner]
+    paths: [e2e/b2/RUN]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  OLD_DEB: https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.deb
+  OLD_DEB_SHA256: 351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f
+  MASTER_RUN: "51512464613"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      m: ${{ steps.m.outputs.m }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - id: m
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          n = dict(ab=1, interop=2)
+          jobs = open('e2e/b2/RUN').read().split('\n')[2].split()
+          print('m=' + json.dumps(dict(include=[dict(job=j, n=n[j]) for j in jobs])))
+          PY
+
+  t:
+    name: ${{ matrix.job }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.m) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Key for the secret
+        run: bash e2e/b2/secret.sh keygen "$RUNNER_TEMP/s"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pubkey-${{ matrix.job }}
+          path: ${{ runner.temp }}/s/pub.pem
+          retention-days: 1
+
+      - name: Builds
+        run: |
+          set -euo pipefail
+          uname -r; nproc
+          W="$RUNNER_TEMP/w"; mkdir -p "$W/app-r155" "$W/dl/deb" "$W/dl/libs"
+          curl -fsSL -o "$W/old.deb" "$OLD_DEB"
+          echo "$OLD_DEB_SHA256  $W/old.deb" | sha256sum -c -
+          dpkg-deb -x "$W/old.deb" "$W/app-r155"
+          gh run download "$MASTER_RUN" -R "$GITHUB_REPOSITORY" -n rustdesk-1.5.5-x86_64.deb -D "$W/dl/deb"
+          gh run download "$(sed -n 2p e2e/b2/RUN)" -R "$GITHUB_REPOSITORY" -n libs-linux -D "$W/dl/libs"
+          (cd "$W/dl/libs" && sha256sum -c SHA256SUMS)
+          deb=$(find "$W/dl/deb" -name '*.deb' | head -1)
+          for v in b f; do
+            mkdir -p "$W/app-$v"; dpkg-deb -x "$deb" "$W/app-$v"
+            test -s "$W/app-$v/usr/share/rustdesk/lib/librustdesk.so"
+            [ $v = b ] && n=base || n=fix
+            cp -f "$W/dl/libs/librustdesk-$n.so" "$W/app-$v/usr/share/rustdesk/lib/librustdesk.so"
+          done
+          if cmp -s "$W/app-b/usr/share/rustdesk/lib/librustdesk.so" "$W/app-f/usr/share/rustdesk/lib/librustdesk.so"; then echo "the two libraries are identical"; exit 1; fi
+          ls -la "$W"/app-*/usr/share/rustdesk/lib/librustdesk.so | awk '{print $5, $NF}' | sed "s#$W/##"
+
+      - name: Wait for the secret
+        run: |
+          bash e2e/b2/secret.sh wait "$RUNNER_TEMP/s" ${{ matrix.job }}
+          while IFS= read -r l; do [ -n "$l" ] && echo "::add-mask::$l"; done < "$RUNNER_TEMP/s/secret.txt"
+
+      - name: First round of every cell
+        run: |
+          MB=$(sed -n 5p e2e/b2/RUN) ROUNDS=$(sed -n 4p e2e/b2/RUN) JOBN=${{ matrix.n }} bash e2e/b2/h/job.sh ${{ matrix.job }} first "$RUNNER_TEMP/s/secret.txt" "$RUNNER_TEMP/w" "$RUNNER_TEMP/out"
+
+      - name: Seal the first round
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          bash e2e/b2/secret.sh seal "$RUNNER_TEMP/out" "$RUNNER_TEMP/sealed1"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: first-${{ matrix.job }}
+          path: ${{ runner.temp }}/sealed1
+          retention-days: 1
+
+      - name: Remaining rounds
+        run: |
+          MB=$(sed -n 5p e2e/b2/RUN) ROUNDS=$(sed -n 4p e2e/b2/RUN) JOBN=${{ matrix.n }} bash e2e/b2/h/job.sh ${{ matrix.job }} rest "$RUNNER_TEMP/s/secret.txt" "$RUNNER_TEMP/w" "$RUNNER_TEMP/out"
+
+      - name: Seal
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          bash e2e/b2/secret.sh seal "$RUNNER_TEMP/out" "$RUNNER_TEMP/sealed"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: results-${{ matrix.job }}
+          path: ${{ runner.temp }}/sealed
+          retention-days: 1
