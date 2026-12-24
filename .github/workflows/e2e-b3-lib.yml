@@ -1,0 +1,81 @@
+# Throwaway: builds of a local prototype and of its base commit for an end-to-end comparison.
+# Nothing is signed or published.
+name: b3 lib
+
+on:
+  push:
+    branches: [e2e/b3-runner]
+    paths: [e2e/b3/LIB]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SCITER_RUST_VERSION: "1.75"
+  MAC_RUST_VERSION: "1.81"
+  LLVM_VERSION: "15.0.6"
+  FLUTTER_VERSION: "3.24.5"
+  FLUTTER_MACOS_ARM_VERSION: "3.44.9"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  VERSION: "1.5.5"
+  BRIDGE_RUN: "51470756253"
+  BASE_SHA: "024d2def16a17e120197edcfcf7d0a4df330b253"
+
+jobs:
+  linux-lib:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [pr]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Base variant (the three prototype files as on master)
+        if: matrix.v == 'base'
+        shell: bash
+        run: |
+          git fetch -q --depth=1 origin "$BASE_SHA"
+          git checkout FETCH_HEAD -- src/flutter.rs src/flutter_ffi.rs flutter/lib/common.dart
+          git status --short
+      - name: Restore bridge files from the nightly run of the base commit
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+          run-id: ${{ env.BRIDGE_RUN }}
+          github-token: ${{ github.token }}
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends build-essential clang libclang-dev cmake nasm pkg-config git curl ca-certificates \
+            libgtk-3-dev libxdo-dev libpulse-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libva-dev libvdpau-dev \
+            libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libvpx-dev libyuv-dev libopus-dev libaom-dev libpam0g-dev libdbus-1-dev libssl-dev
+
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: "1.75"
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pc"
+          printf 'prefix=/usr\nlibdir=${prefix}/lib/x86_64-linux-gnu\nincludedir=${prefix}/include\nName: libyuv\nDescription: libyuv\nVersion: 0\nLibs: -L${libdir} -lyuv\nCflags: -I${includedir}\n' > "$RUNNER_TEMP/pc/libyuv.pc"
+          export PKG_CONFIG_PATH="$RUNNER_TEMP/pc" CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_INCREMENTAL=0
+          cargo +1.75 build --locked --lib --release --features flutter,unix-file-copy-paste,linux-pkg-config 2>&1 | grep -v "^\s*Compiling\|Downloaded\|Downloading" | tail -40
+          mkdir out && cp target/release/liblibrustdesk.so out/librustdesk.so
+          sha256sum out/librustdesk.so | cut -c1-16
+          strings out/librustdesk.so | grep -c "close-sessions-before-exit" || true
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-lib-${{ matrix.v }}
+          path: out
+          retention-days: 1
