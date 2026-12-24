@@ -92,7 +92,7 @@ $ip = $env:RD_SERVER_IP
 $key = $env:RD_SERVER_KEY
 if (-not $ip -or -not $key) { throw 'server address or key missing' }
 $utf8 = New-Object System.Text.UTF8Encoding($false)
-$serverOptions = "[options]`ncustom-rendezvous-server = '${ip}:47116'`nrelay-server = '${ip}:47117'`nkey = '$key'`nenable-lan-discovery = 'N'`n"
+$serverOptions = "[options]`ncustom-rendezvous-server = '${ip}:48216'`nrelay-server = '${ip}:48217'`nkey = '$key'`nenable-lan-discovery = 'N'`n"
 
 $results = @()
 $ctlRoot = 'C:\Users\e2ectl\AppData\Roaming\RustDesk'
