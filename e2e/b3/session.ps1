@@ -51,7 +51,7 @@ public static class Wn {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-    static List<IntPtr> Find(int[] pids, List<string> names) {
+    static List<IntPtr> Find(int[] pids, List<string> names, bool flutterOnly) {
         var set = new HashSet<uint>(); foreach (var p in pids) set.Add((uint)p);
         var res = new List<IntPtr>();
         EnumWindows((h, l) => {
@@ -59,15 +59,16 @@ public static class Wn {
             if (set.Contains(pid) && IsWindowVisible(h)) {
                 var sb = new StringBuilder(256); GetClassName(h, sb, 256);
                 var c = sb.ToString();
-                if (c.ToUpperInvariant().StartsWith("FLUTTER")) { res.Add(h); if (names != null) names.Add(c); }
+                if (!flutterOnly || c.ToUpperInvariant().StartsWith("FLUTTER")) { res.Add(h); if (names != null) names.Add(c); }
             }
             return true;
         }, IntPtr.Zero);
         return res;
     }
-    public static string Describe(int[] pids) { var n = new List<string>(); Find(pids, n); return string.Join(",", n); }
-    // WM_CLOSE, as a click on the window's close button sends.
-    public static int Close(int[] pids) { var w = Find(pids, null); foreach (var h in w) PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); return w.Count; }
+    // Class names of every visible top-level window of the processes.
+    public static string Describe(int[] pids) { var n = new List<string>(); Find(pids, n, false); return string.Join(",", n); }
+    // WM_CLOSE, as the taskbar's "Close window" and Alt+F4 send, to the app's own windows.
+    public static int Close(int[] pids) { var w = Find(pids, null, true); foreach (var h in w) PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); return w.Count; }
 }
 '@
 
