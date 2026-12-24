@@ -65,6 +65,22 @@ public static class Wn {
         }, IntPtr.Zero);
         return res;
     }
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    // Puts the pointer into the middle of the app's window and moves it a little, as a user working in the session has it.
+    public static string Enter(int[] pids) {
+        var w = Find(pids, null, true);
+        if (w.Count == 0) return "none";
+        RECT r; GetWindowRect(w[0], out r);
+        SetForegroundWindow(w[0]);
+        int x = (r.L + r.R) / 2, y = (r.T + r.B) / 2;
+        SetCursorPos(x, y);
+        for (int i = 0; i < 6; i++) { mouse_event(0x0001, (i % 2 == 0) ? 6 : -6, (i % 2 == 0) ? 4 : -4, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(80); }
+        return (r.R - r.L) + "x" + (r.B - r.T);
+    }
     // Class names of every visible top-level window of the processes.
     public static string Describe(int[] pids) { var n = new List<string>(); Find(pids, n, false); return string.Join(",", n); }
     // WM_CLOSE, as the taskbar's "Close window" and Alt+F4 send, to the app's own windows.
@@ -184,6 +200,8 @@ for ($r = 1; $r -le $Rounds; $r++) {
     $pids = Get-ControllerPids
     $procs = @($pids | ForEach-Object { [Diagnostics.Process]::GetProcessById($_) })
     $classes = [Wn]::Describe($pids)
+    $entered = [Wn]::Enter($pids)
+    Start-Sleep -Milliseconds 1500
     $t1 = [DateTimeOffset]::UtcNow
     $closed = [Wn]::Close($pids)
     $exit = 'still running after 45 s'
@@ -194,7 +212,7 @@ for ($r = 1; $r -le $Rounds; $r++) {
     $hc = $null
     while ($sw.Elapsed.TotalSeconds -lt 45) { $hc = Get-HostClosed ($t1.AddMilliseconds(-50)); if ($hc) { break }; Start-Sleep -Milliseconds 500 }
     if ($hc) { $hostClosed = '{0:N2}' -f ($hc.Time - $t1).TotalSeconds; $reason = $hc.Reason } else { $hostClosed = 'none in 45 s'; $reason = '-' }
-    $res = "build=$v round=$r transport=$typ video=$video processes=$($pids.Count) windows=[$classes] closed_windows=$closed host_closed_after_s=$hostClosed reason=`"$reason`" exit_after_s=$exit"
+    $res = "build=$v round=$r transport=$typ video=$video processes=$($pids.Count) windows=[$classes] pointer_in=$entered closed_windows=$closed host_closed_after_s=$hostClosed reason=`"$reason`" exit_after_s=$exit"
     Write-Output "RESULT $res"
     $results += $res
     Stop-Controller
