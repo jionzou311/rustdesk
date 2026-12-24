@@ -191,7 +191,7 @@ for ($r = 1; $r -le $Rounds; $r++) {
     foreach ($p in $procs) { if (-not $p.WaitForExit([Math]::Max(1, 45000 - [int]$sw.ElapsedMilliseconds))) { $allGone = $false } }
     if ($allGone) { $exit = '{0:N2}' -f $sw.Elapsed.TotalSeconds }
     $hc = $null
-    while ($sw.Elapsed.TotalSeconds -lt 45) { $hc = Get-HostClosed $t1.AddMilliseconds(-50); if ($hc) { break }; Start-Sleep -Milliseconds 500 }
+    while ($sw.Elapsed.TotalSeconds -lt 45) { $hc = Get-HostClosed ($t1.AddMilliseconds(-50)); if ($hc) { break }; Start-Sleep -Milliseconds 500 }
     if ($hc) { $hostClosed = '{0:N2}' -f ($hc.Time - $t1).TotalSeconds; $reason = $hc.Reason } else { $hostClosed = 'none in 45 s'; $reason = '-' }
     $res = "build=$v round=$r transport=$typ video=$video processes=$($pids.Count) windows=[$classes] closed_windows=$closed host_closed_after_s=$hostClosed reason=`"$reason`" exit_after_s=$exit"
     Write-Output "RESULT $res"
