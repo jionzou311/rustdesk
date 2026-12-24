@@ -2210,13 +2210,23 @@ pub mod sessions {
             |s: &FlutterSession| s.connection_round_state.lock().unwrap().is_connected();
         let sessions: Vec<FlutterSession> =
             get_sessions().into_iter().filter(is_connected).collect();
+        if sessions.is_empty() {
+            return;
+        }
         for s in sessions.iter() {
             s.close();
         }
-        let deadline = std::time::Instant::now() + timeout;
-        while sessions.iter().any(is_connected) && std::time::Instant::now() < deadline {
+        let start = std::time::Instant::now();
+        while sessions.iter().any(is_connected) && start.elapsed() < timeout {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        let left = sessions.iter().filter(|s| is_connected(s)).count();
+        log::info!(
+            "Closed {} of {} session(s) before exit in {:?}",
+            sessions.len() - left,
+            sessions.len(),
+            start.elapsed()
+        );
     }
 
     /// Check if removing a session by session_id would result in removing the entire peer.
