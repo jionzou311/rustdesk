@@ -1,0 +1,88 @@
+# Throwaway: runner e2e on Windows of one master commit built with the WebRTC fork at another revision, against the
+# 1.5.5 release. Host and controller are two accounts on this runner and meet through a temporary rendezvous/relay
+# server; its address and key arrive encrypted and the results leave encrypted (see e2e/b1/secret.sh).
+name: b1 windows e2e
+
+on:
+  push:
+    branches: [e2e/b1-runner]
+    paths: [e2e/b1/RUN-WIN]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  OLD_MSI: https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.msi
+  OLD_MSI_SHA256: ce62a2b8a9071c295eb7a8661854005caeca502a27d99fee377ebc5e775efa8b
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 200
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Parse the script
+        shell: pwsh
+        run: |
+          $e = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path ./e2e/b1/win.ps1), [ref]$null, [ref]$e)
+          if ($e) { $e | ForEach-Object { Write-Host $_ }; exit 1 }
+
+      - name: Key for the secret
+        run: bash e2e/b1/secret.sh keygen "$(cygpath -u "$RUNNER_TEMP")/s"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pubkey-windows
+          path: ${{ runner.temp }}/s/pub.pem
+          retention-days: 1
+
+      - name: Wait for the build
+        run: |
+          B=$(head -1 e2e/b1/RUN-WIN | tr -d '\r')
+          for _ in $(seq 600); do
+            c=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$B/jobs" --jq '.jobs[] | select(.name == "windows") | .conclusion' 2>/dev/null || true)
+            [ -n "$c" ] && [ "$c" != null ] && break
+            sleep 10
+          done
+          echo "build run $B, windows job: $c"
+          test "$c" = success
+          T="$(cygpath -u "$RUNNER_TEMP")"
+          gh run download "$B" -R "$GITHUB_REPOSITORY" -n rustdesk-windows-x86_64-head -D "$T/head"
+          curl -fsSL -o "$T/old.msi" "$OLD_MSI"
+          echo "$OLD_MSI_SHA256  $T/old.msi" | sha256sum -c -
+
+      - name: Wait for the secret
+        run: |
+          S="$(cygpath -u "$RUNNER_TEMP")/s"
+          bash e2e/b1/secret.sh wait "$S" windows
+          while IFS= read -r l; do l=$(printf %s "$l" | tr -d '\r'); [ -n "$l" ] && echo "::add-mask::$l"; done < "$S/secret.txt"
+
+      - name: Sessions
+        run: |
+          T="$(cygpath -u "$RUNNER_TEMP")"; S="$T/s/secret.txt"
+          export RD_SERVER_IP="$(sed -n 1p "$S" | tr -d '\r')" RD_SERVER_KEY="$(sed -n 2p "$S" | tr -d '\r')"
+          export RD_MSI="$(cygpath -w "$T/old.msi")" RD_HEAD="$(cygpath -w "$T/head")"
+          powershell -NoProfile -ExecutionPolicy Bypass -File e2e/b1/win.ps1
+
+      - name: Seal
+        if: always()
+        run: |
+          T="$(cygpath -u "$RUNNER_TEMP")"
+          mkdir -p "$T/out"
+          bash e2e/b1/secret.sh seal "$T/out" "$T/sealed"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: results-windows
+          path: ${{ runner.temp }}/sealed
+          retention-days: 2
