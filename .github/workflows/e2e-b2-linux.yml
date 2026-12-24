@@ -60,6 +60,17 @@ jobs:
           path: ${{ runner.temp }}/s/pub.pem
           retention-days: 1
 
+      - name: Wait for the libraries
+        run: |
+          B=$(sed -n 2p e2e/b2/RUN)
+          for _ in $(seq 360); do
+            c=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$B/jobs" --jq '.jobs[] | select(.name == "linux") | .conclusion' 2>/dev/null || true)
+            [ -n "$c" ] && [ "$c" != null ] && break
+            sleep 10
+          done
+          echo "build run $B, linux job: $c"
+          test "$c" = success
+
       - name: Builds
         run: |
           set -euo pipefail
