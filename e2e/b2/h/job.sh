@@ -18,7 +18,7 @@ cd $D
 export IDP=78${JOBN}0000
 PA="clean20=delay 20ms;jit5=delay 20ms 5ms;re10ms1=delay 20ms + delay 10ms reorder 1%"
 AB="b:-:host-b f:-:host-f"
-IO="f:-:host-r r155:-:host-f"
+IO="f:-:host-r r155:-:host-f2"
 if [ $PHASE = first ]; then
   sudo modprobe sch_netem
   docker build -q -t rdb2 $D/e2e > /dev/null
@@ -38,14 +38,18 @@ ab-rest)
   ;;
 interop-first)
   # the change on one side only: as the controller of a release host, and as the host of a release controller
-  up host-r:31:r155 host-f:32:f
+  NO_CTL=1 up host-r:33:r155 host-f2:34:f
   e2e/rw.sh results.jsonl "clean20=delay 20ms;jit5=delay 20ms 5ms" "$IO" "down up" 1 $MB
   e2e/rw.sh sess.jsonl "clean20=delay 20ms" "$IO" "-" 1 $MB sess 25
   ;;
-interop-rest) ;;
 *) echo "unknown job"; exit 2;;
 esac
 cp -f $D/run/*.jsonl $OUT/ 2> /dev/null
 mkdir -p $OUT/logs
-for c in ctl host-b host-f host-r; do e2e/clog.sh $c 'used to establish|rendezvous server|WebRTC|webrtc|panicked|ERROR' 2> /dev/null | tail -n 400 > $OUT/logs/$c.txt; done
+for c in ctl host-b host-f host-r host-f2; do
+  docker inspect $c > /dev/null 2>&1 || continue
+  e2e/clog.sh $c 'used to establish|rendezvous server|WebRTC|webrtc|panicked|ERROR' 2> /dev/null | tail -n 400 > $OUT/logs/$c-$JOB-$PHASE.txt
+done
+# the later rounds run with the same two hosts as the first one
+[ $JOB = interop ] && docker rm -f host-r host-f2 > /dev/null 2>&1
 echo "job $JOB $PHASE done"
