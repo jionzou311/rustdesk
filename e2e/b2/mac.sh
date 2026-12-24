@@ -161,6 +161,18 @@ pointer_check() { # pointer_check <result name> <yes|no: a session is open>
   if [ "${WARMUP:-0}" = 1 ]; then res INFO "$1" "pointer moved by the host: $moved; $detail"
   else res "$(verdict $moved "$2")" "$1" "pointer moved by the host: $moved; $detail"; fi
 }
+# The first pointer moves a host receives after its start on a runner are not always injected by macOS: try for a
+# while. pointer_wait <result name> <tries>
+pointer_wait() {
+  local n=0
+  while [ $n -lt "$2" ]; do
+    n=$((n + 1))
+    WARMUP=1 pointer_check "$1, try $n (not judged)" yes
+    if tail -1 "$OUT/timeline.txt" | grep -q "pointer moved by the host: yes"; then res PASS "$1" "the host moved the pointer on try $n"; return; fi
+    sleep 10
+  done
+  res FAIL "$1" "the host did not move the pointer in $2 tries"
+}
 # The file-transfer window starts a saved job by itself when the peer file holds one with auto_start.
 seed_job() { # seed_job <down|up> <path on the host> <path on the controller>
   mkdir -p "$C/peers"
@@ -282,10 +294,7 @@ pointer_check "0b pointer without a session (control)" no
 
 KEEP=1 attempt 01-webrtc "$PRBIN" 60
 session_ok "1a WebRTC, patched controller -> patched host" WebRTC
-# The first input an unsigned build receives on a runner is lost (macOS asks about it once): send some, wait.
-WARMUP=1 pointer_check "1b0 first input after the host's start (not judged)" yes
-sleep 12
-pointer_check "1b WebRTC, pointer input reaches the host" yes
+pointer_wait "1b WebRTC, pointer input reaches the host" 9
 shot 01-webrtc-after-input
 killctl; sleep 12
 WANT=WebRTC xfer "1c WebRTC, file host -> controller" "$PRBIN" down 64
@@ -300,6 +309,11 @@ attempt 03-patched-to-old "$PRBIN" 60
 session_ok "3a WebRTC, patched controller -> 1.5.5 host" WebRTC
 WANT=WebRTC xfer "3b WebRTC, 1.5.5 host, file host -> controller" "$PRBIN" down 64
 WANT=WebRTC xfer "3c WebRTC, 1.5.5 host, file controller -> host" "$PRBIN" up 64
+
+# control: the same pointer check with the release on both sides
+KEEP=1 attempt 04-release-pair "$OLDBIN" 60
+session_ok "4a WebRTC, 1.5.5 controller -> 1.5.5 host (control)" WebRTC
+pointer_wait "4b control, pointer input reaches the 1.5.5 host" 9
 
 killctl; killhost
 cp -R "$L" "$OUT/rustdesk-log" 2>/dev/null
