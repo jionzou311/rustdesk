@@ -1,0 +1,78 @@
+# Throwaway: runner e2e on macOS of one master commit built with the WebRTC fork at another revision, against the
+# 1.5.5 release. Host and controller are the same user on one runner and meet through a temporary rendezvous/relay
+# server; its address and key arrive encrypted and the results leave encrypted (see e2e/b1/secret.sh). Two queue
+# entries, because the macOS queue of this repository is not served in order.
+name: b1 macos e2e
+
+on:
+  push:
+    branches: [e2e/b1-runner]
+    paths: [e2e/b1/RUN-MACRUN]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  OLD_DMG: https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-aarch64.dmg
+  OLD_DMG_SHA256: 9ba7e31579d205f8e45aa2701f476f0bd42800f816a98167adec51202c98eb0a
+
+jobs:
+  mac:
+    name: ${{ matrix.name }}
+    runs-on: macos-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [mac1, mac2]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Key for the secret
+        run: bash e2e/b1/secret.sh keygen "$RUNNER_TEMP/s"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pubkey-${{ matrix.name }}
+          path: ${{ runner.temp }}/s/pub.pem
+          retention-days: 1
+
+      - name: Wait for the build
+        run: |
+          B=$(head -1 e2e/b1/RUN-MACRUN)
+          for _ in $(seq 1080); do
+            c=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$B/jobs" --jq '.jobs[] | select(.name == "macos") | .conclusion' 2>/dev/null || true)
+            [ -n "$c" ] && [ "$c" != null ] && break
+            sleep 10
+          done
+          echo "build run $B, macos job: $c"
+          test "$c" = success
+          gh run download "$B" -R "$GITHUB_REPOSITORY" -n rustdesk-macos-aarch64-head -D "$RUNNER_TEMP/head"
+          curl -fsSL -o "$RUNNER_TEMP/old.dmg" "$OLD_DMG"
+          echo "$OLD_DMG_SHA256  $RUNNER_TEMP/old.dmg" | shasum -a 256 -c -
+
+      - name: Wait for the secret
+        run: |
+          bash e2e/b1/secret.sh wait "$RUNNER_TEMP/s" "${{ matrix.name }}"
+          while IFS= read -r l; do [ -n "$l" ] && echo "::add-mask::$l"; done < "$RUNNER_TEMP/s/secret.txt"
+
+      - name: Sessions
+        run: bash e2e/b1/mac.sh "$RUNNER_TEMP/head/RustDesk.app.zip" "$RUNNER_TEMP/old.dmg" "$RUNNER_TEMP/s/secret.txt" "$RUNNER_TEMP/out"
+
+      - name: Seal
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          rm -f "$RUNNER_TEMP"/out/*.png
+          bash e2e/b1/secret.sh seal "$RUNNER_TEMP/out" "$RUNNER_TEMP/sealed"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: results-${{ matrix.name }}
+          path: ${{ runner.temp }}/sealed
+          retention-days: 2
