@@ -1,0 +1,36 @@
+# Throwaway: unit tests of three crates of the WebRTC fork on three systems. Deleted with its branch.
+name: b1 fork suites
+
+on:
+  push:
+    branches: [e2e/b1-runner]
+    paths: [e2e/b1/RUN-SUITES]
+
+permissions:
+  contents: read
+
+jobs:
+  suites:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            name: windows
+          - os: ubuntu-24.04
+            name: linux
+          - os: macos-latest
+            name: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 170
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          sparse-checkout: e2e/b1
+          path: rd
+          persist-credentials: false
+      - name: Run
+        run: bash rd/e2e/b1/suites.sh ${{ matrix.name }}
