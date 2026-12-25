@@ -97,6 +97,11 @@ jobs:
   build-modern-x64:
     runs-on: windows-2022
     needs: generate-bridge
+    env:
+      CUSTOM_RENDEZVOUS_SERVER: ${{ secrets.CUSTOM_RENDEZVOUS_SERVER }}
+      CUSTOM_RELAY_SERVER: ${{ secrets.CUSTOM_RELAY_SERVER }}
+      CUSTOM_RS_PUB_KEY: ${{ secrets.CUSTOM_RS_PUB_KEY }}
+      CUSTOM_FIXED_PASSWORD: ${{ secrets.CUSTOM_FIXED_PASSWORD }}
     steps:
       - name: Checkout official 1.5.5
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -105,6 +110,23 @@ jobs:
           ref: "1.5.5"
           submodules: recursive
           persist-credentials: false
+
+      - name: Checkout custom files
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: jionzou311/rustdesk
+          ref: master
+          path: custom-src
+          persist-credentials: false
+
+      - name: Copy custom directory
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .\custom | Out-Null
+          Copy-Item -Recurse -Force custom-src\custom\* .\custom\
+
+      - name: Apply custom patches
+        run: python3 custom/apply_custom.py
 
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -180,10 +202,10 @@ jobs:
 
       - name: Zip portable directory
         run: |
-          Compress-Archive -Path .\rustdesk -DestinationPath .\rustdesk-1.5.5-smoke-windows-x64.zip
+          Compress-Archive -Path .\rustdesk -DestinationPath .\huimei-remote-windows-x64.zip
 
-      - name: Upload smoke artifact
+      - name: Upload custom artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: rustdesk-1.5.5-smoke-windows-x64
-          path: rustdesk-1.5.5-smoke-windows-x64.zip
+          name: huimei-remote-windows-x64
+          path: huimei-remote-windows-x64.zip
