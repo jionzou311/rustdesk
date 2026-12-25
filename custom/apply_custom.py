@@ -95,7 +95,6 @@ pub fn is_blocked_cli_command(arg: &str) -> bool {
             | "--terminal"
             | "--terminal-admin"
             | "--rdp"
-            | "--cm"
             | "--whiteboard"
             | "--password"
             | "--set-id"
