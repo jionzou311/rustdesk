@@ -6,10 +6,12 @@ on:
       build_target:
         description: "Build target"
         required: true
-        default: "modern-x64"
+        default: "all"
         type: choice
         options:
+          - all
           - modern-x64
+          - sciter-x86
 
 permissions:
   contents: read
@@ -24,6 +26,7 @@ env:
 
 jobs:
   generate-bridge:
+    if: github.event.inputs.build_target == 'all' || github.event.inputs.build_target == 'modern-x64'
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout official 1.5.5
@@ -95,6 +98,7 @@ jobs:
             ./flutter/ios/Runner/bridge_generated.h
 
   build-modern-x64:
+    if: github.event.inputs.build_target == 'all' || github.event.inputs.build_target == 'modern-x64'
     runs-on: windows-2022
     needs: generate-bridge
     env:
@@ -193,7 +197,7 @@ jobs:
 
       - name: Build rustdesk
         run: |
-          python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          python3 .\build.py --portable --flutter --hwcodec --vram
           mv ./flutter/build/windows/x64/runner/Release ./rustdesk
 
       - name: Show build output
@@ -204,8 +208,147 @@ jobs:
         run: |
           Compress-Archive -Path .\rustdesk -DestinationPath .\huimei-remote-windows-x64.zip
 
-      - name: Upload custom artifact
+      - name: Upload custom portable artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: huimei-remote-windows-x64
           path: huimei-remote-windows-x64.zip
+
+      - name: Prepare x64 installer
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem -Path . -Filter "rustdesk-*-install.exe" -File |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+
+          if (-not $installer) {
+            throw "未找到安装版 exe，请检查 build.py 的 Windows 打包输出"
+          }
+
+          New-Item -ItemType Directory -Force -Path .\installer | Out-Null
+          Copy-Item $installer.FullName .\installer\huimei-remote-windows-x64-installer.exe -Force
+
+      - name: Upload custom installer artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: huimei-remote-windows-x64-installer
+          path: installer\huimei-remote-windows-x64-installer.exe
+
+  build-sciter-x86:
+    if: github.event.inputs.build_target == 'all' || github.event.inputs.build_target == 'sciter-x86'
+    runs-on: windows-2022
+    env:
+      CUSTOM_RENDEZVOUS_SERVER: ${{ secrets.CUSTOM_RENDEZVOUS_SERVER }}
+      CUSTOM_RELAY_SERVER: ${{ secrets.CUSTOM_RELAY_SERVER }}
+      CUSTOM_RS_PUB_KEY: ${{ secrets.CUSTOM_RS_PUB_KEY }}
+      CUSTOM_FIXED_PASSWORD: ${{ secrets.CUSTOM_FIXED_PASSWORD }}
+    steps:
+      - name: Checkout official 1.5.5
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: rustdesk/rustdesk
+          ref: "1.5.5"
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Checkout custom files
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: jionzou311/rustdesk
+          ref: master
+          path: custom-src
+          persist-credentials: false
+
+      - name: Copy custom directory
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .\custom | Out-Null
+          Copy-Item -Recurse -Force custom-src\custom\* .\custom\
+
+      - name: Apply custom patches for Sciter
+        run: python custom/apply_custom_sciter.py
+
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+        with:
+          version: "15.0.6"
+
+      - name: Install Rust i686 toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.75-i686-pc-windows-msvc --profile minimal
+          rustup default 1.75-i686-pc-windows-msvc
+          rustup show
+
+      - name: Setup MSVC x86 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Install vcpkg dependencies for x86
+        env:
+          VCPKG_BINARY_SOURCES: "clear"
+          VCPKG_DEFAULT_HOST_TRIPLET: x86-windows-static
+        shell: bash
+        run: |
+          $VCPKG_ROOT/vcpkg install \
+            --triplet x86-windows-static \
+            --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Build Sciter x86
+        run: |
+          python .\build.py --hwcodec --vram
+
+      - name: Package Sciter x86 portable
+        shell: pwsh
+        run: |
+          $raw = "target\release\RustDesk.exe"
+          if (-not (Test-Path $raw)) {
+            $found = Get-ChildItem -Path target\release -Filter *.exe |
+              Where-Object { $_.Name -notmatch "build-script|deps" } |
+              Sort-Object LastWriteTime -Descending |
+              Select-Object -First 1
+            if (-not $found) {
+              throw "未找到 Sciter x86 可执行文件"
+            }
+            $raw = $found.FullName
+          }
+
+          New-Item -ItemType Directory -Force -Path .\dist-x86-portable | Out-Null
+          Copy-Item $raw ".\dist-x86-portable\汇美维修远程工具.exe" -Force
+
+          $vdd = "target\release\deps\dylib_virtual_display.dll"
+          if (Test-Path $vdd) {
+            Copy-Item $vdd ".\dist-x86-portable\" -Force
+          }
+
+          Compress-Archive -Path .\dist-x86-portable\* `
+            -DestinationPath .\huimei-remote-windows-x86-portable.zip -Force
+
+          $installer = Get-ChildItem -Path . -Filter "rustdesk-*-win7-install.exe" -File |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if ($installer) {
+            New-Item -ItemType Directory -Force -Path .\dist-x86-installer | Out-Null
+            Copy-Item $installer.FullName .\dist-x86-installer\huimei-remote-windows-x86-installer.exe -Force
+          }
+
+      - name: Upload x86 portable artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: huimei-remote-windows-x86-portable
+          path: huimei-remote-windows-x86-portable.zip
+
+      - name: Upload x86 installer artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: huimei-remote-windows-x86-installer
+          path: dist-x86-installer\huimei-remote-windows-x86-installer.exe
+          if-no-files-found: ignore
