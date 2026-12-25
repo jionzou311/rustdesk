@@ -119,11 +119,31 @@ jobs:
 
       - name: Install Flutter
         id: flutter
-        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
         with:
           channel: stable
           flutter-version: "3.24.5"
           architecture: x64
+          cache: false
+
+      - name: Add Flutter to PATH
+        shell: pwsh
+        run: |
+          $root = "${{ steps.flutter.outputs['CACHE-PATH'] }}"
+          if (-not (Test-Path "$root\bin\flutter.bat")) {
+            $found = @(Get-ChildItem -Path "C:\hostedtoolcache\windows\flutter" -Recurse -Filter flutter.bat -ErrorAction SilentlyContinue | Select-Object -First 1)
+            if ($found.Count -gt 0) {
+              $root = Split-Path $found[0].DirectoryName -Parent
+            } else {
+              $root = ""
+            }
+          }
+          if ($root -eq "" -or -not (Test-Path "$root\bin\flutter.bat")) {
+            throw "flutter.bat not found"
+          }
+          "$root\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "FLUTTER_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & "$root\bin\flutter.bat" --version
 
       - name: Replace engine with RustDesk custom flutter engine
         run: |
