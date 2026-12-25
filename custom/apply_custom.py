@@ -258,23 +258,7 @@ def main() -> None:
     }""",
     )
 
-    # 8) 拦截 Flutter FFI 创建新会话
-    replace_once(
-        Path("src/flutter_ffi.rs"),
-        """pub fn session_add_existed_sync(
-    id: String,
-    session_id: SessionID,
-    displays: Vec<i32>,
-    is_view_camera: bool,
-) -> SyncReturn<String> {""",
-        """pub fn session_add_existed_sync(
-    id: String,
-    session_id: SessionID,
-    displays: Vec<i32>,
-    is_view_camera: bool,
-) -> SyncReturn<String> {
-    return SyncReturn(crate::custom_override::REMOTE_CONTROL_DISABLED_MSG.to_owned());""",
-    )
+    # 8) 拦截 Flutter FFI 创建新会话（仅拦截主动控制，不影响被控端）
     replace_once(
         Path("src/flutter_ffi.rs"),
         "    let add_res = session_add(",
