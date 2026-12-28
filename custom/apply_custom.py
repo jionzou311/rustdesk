@@ -243,7 +243,7 @@ def main() -> None:
     }""",
     )
 
-    # 7) 拦截命令行管理/主动连接命令
+    # 7) 拦截命令行管理/主动连接命令（注意：不拦截 --cm）
     replace_once(
         Path("src/core_main.rs"),
         "    hbb_common::init_log(false, &log_name);",
