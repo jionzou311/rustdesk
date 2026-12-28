@@ -201,18 +201,25 @@ def replace_sciter_assets() -> None:
     ui_dir = Path("src/ui")
 
     if not res_dir.is_dir():
-        fail("未找到 res 目录")
-    if not ui_dir.is_dir():
-        fail("未找到 src/ui 目录")
+        print("apply_custom_sciter.py: 警告: 找不到 res，跳过图标/Logo 替换", file=sys.stderr)
+        return
 
     icon = ASSETS / "app.ico"
     logo_png = ASSETS / "logo.png"
 
     # 1) Windows 图标
     copy_file(icon, res_dir / "icon.ico")
-    for path in ui_dir.rglob("*.ico"):
-        if path.name.lower() in ("icon.ico", "app.ico", "favicon.ico"):
-            copy_file(icon, path)
+
+    bases = [res_dir]
+    if ui_dir.is_dir():
+        bases.append(ui_dir)
+    else:
+        print("apply_custom_sciter.py: 警告: 找不到 src/ui，跳过 UI 资源替换", file=sys.stderr)
+
+    for base in bases:
+        for path in base.rglob("*.ico"):
+            if path.name.lower() in ("icon.ico", "app.ico", "favicon.ico"):
+                copy_file(icon, path)
 
     # 2) PNG Logo
     png_targets = {
@@ -220,41 +227,43 @@ def replace_sciter_assets() -> None:
         res_dir / "logo_light.png",
         res_dir / "logo_dark.png",
     }
-    for base in (res_dir, ui_dir):
+    for base in bases:
         for path in base.rglob("logo*.png"):
             png_targets.add(path)
 
     for dst in sorted(png_targets):
         copy_file(logo_png, dst)
 
-    # 3) SVG Logo：用内嵌 PNG 的 SVG，保证 Sciter 页面里的 logo*.svg 也能显示新 Logo
-    png = logo_png.read_bytes()
-    width, height = struct.unpack(">II", png[16:24])
-    b64 = base64.b64encode(png).decode("ascii")
-    logo_svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" '
-        f'width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
-        f'<image width="{width}" height="{height}" '
-        f'href="data:image/png;base64,{b64}"/></svg>'
-    )
-
-    svg_targets = {
-        res_dir / "logo.svg",
-        res_dir / "logo_light.svg",
-        res_dir / "logo_dark.svg",
-        res_dir / "scalable.svg",
-    }
-    for base in (res_dir, ui_dir):
+    # 3) SVG Logo：只替换已存在的 logo*.svg，不碰 scalable.svg
+    svg_targets = set()
+    for base in bases:
         for path in base.rglob("logo*.svg"):
             svg_targets.add(path)
 
-    for dst in sorted(svg_targets):
-        write_text(dst, logo_svg)
+    if svg_targets:
+        png = logo_png.read_bytes()
+        width, height = struct.unpack(">II", png[16:24])
+        b64 = base64.b64encode(png).decode("ascii")
+        logo_svg = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" '
+            f'width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
+            f'<image width="{width}" height="{height}" '
+            f'href="data:image/png;base64,{b64}"/></svg>'
+        )
+        for dst in sorted(svg_targets):
+            write_text(dst, logo_svg)
+    else:
+        print("apply_custom_sciter.py: 提示: 没有找到 logo*.svg，跳过 SVG 替换", file=sys.stderr)
 
 
 def main() -> None:
-    if not Path("src/lib.rs").is_file() or not Path("src/ui").is_dir():
-        fail("必须从 rustdesk 仓库根目录运行，且当前源码应包含 src/ui（Sciter）")
+    if not Path("src/lib.rs").is_file():
+        fail("必须从 rustdesk 仓库根目录运行")
+
+    if not Path("res").is_dir():
+        print("apply_custom_sciter.py: 警告: 找不到 res，资源替换将跳过", file=sys.stderr)
+    if not Path("src/ui").is_dir():
+        print("apply_custom_sciter.py: 警告: 找不到 src/ui，UI 资源替换将跳过", file=sys.stderr)
 
     missing = [name for name in REQUIRED_ASSETS if not (ASSETS / name).is_file()]
     if missing:
