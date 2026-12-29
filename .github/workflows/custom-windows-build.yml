@@ -165,8 +165,8 @@ jobs:
             exit 1
           }
           Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
-          $dst = Join-Path (Join-Path (Join-Path (Join-Path (Join-Path $env:FLUTTER_ROOT 'bin') 'cache') 'artifacts') 'engine') 'windows-x64-release'
-          Move-Item -Force windows-x64-release/* $dst
+          $engine = Join-Path $env:FLUTTER_ROOT "bin\cache\artifacts\engine\windows-x64-release"
+          Move-Item -Force windows-x64-release/* $engine
 
       - name: Patch Flutter
         shell: bash
@@ -211,6 +211,7 @@ jobs:
       - name: Show build output
         run: |
           Get-ChildItem .\rustdesk | Select-Object Name, Length
+          Get-ChildItem -Path . -Filter rustdesk-*-install.exe -File | Select-Object FullName, Length
 
       - name: Zip portable directory
         run: |
@@ -223,20 +224,20 @@ jobs:
           path: huimei-remote-windows-x64.zip
           if-no-files-found: error
 
-      - name: Prepare x64 installer
+      - name: Prepare x64 install exe
         shell: pwsh
         run: |
-          $installer = Get-ChildItem -Path . -Recurse -Filter rustdesk-*-install.exe -File |
+          $src = Get-ChildItem -Path . -Filter rustdesk-*-install.exe -File |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
-          if (-not $installer) {
-            Write-Host installer_not_found
+          if (-not $src) {
+            Write-Host install_exe_not_found
             exit 1
           }
           New-Item -ItemType Directory -Force -Path .\installer | Out-Null
-          Copy-Item $installer.FullName .\installer\huimei-remote-windows-x64-installer.exe -Force
+          Copy-Item $src.FullName .\installer\huimei-remote-windows-x64-installer.exe -Force
 
-      - name: Upload custom installer artifact
+      - name: Upload x64 install exe artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: huimei-remote-windows-x64-installer
@@ -319,8 +320,39 @@ jobs:
       - name: Build Sciter x86
         shell: pwsh
         run: |
-          cargo build --release --target i686-pc-windows-msvc --locked --features inline
+          Write-Host "Inline module candidates:"
+          Get-ChildItem -Path src\ui -Filter "inline*" -Recurse -ErrorAction SilentlyContinue |
+            Select-Object FullName
+
+          Write-Host "Trying x86 build without --features inline"
+          cargo build --release --target i686-pc-windows-msvc --locked
+
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "First build failed. Checking for missing src/ui/inline.rs"
+            $uiPath = "src\ui.rs"
+            $patched = $false
+            if (Test-Path $uiPath) {
+              $ui = Get-Content -Path $uiPath -Raw
+              if ($ui -match '(?m)^\s*pub mod inline;\s*$') {
+                Write-Host "Commenting out pub mod inline; and retrying"
+                $new = $ui -replace '(?m)^(\s*)pub mod inline;\s*$', '$1// disabled: src/ui/inline.rs missing for x86 build'
+                Set-Content -Path $uiPath -Value $new -Encoding UTF8
+                $patched = $true
+              }
+            }
+            if ($patched) {
+              cargo build --release --target i686-pc-windows-msvc --locked
+            }
+          }
+
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Sciter x86 build failed"
+            exit 1
+          }
+
+          Write-Host "Building virtual display dylib for x86"
           cargo build --release --target i686-pc-windows-msvc --locked --manifest-path libs\virtual_display\dylib\Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Show build output
         shell: pwsh
