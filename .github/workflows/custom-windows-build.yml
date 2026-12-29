@@ -213,18 +213,7 @@ jobs:
           Get-ChildItem .\rustdesk | Select-Object Name, Length
           Get-ChildItem -Path . -Filter rustdesk-*-install.exe -File | Select-Object FullName, Length
 
-      - name: Zip portable directory
-        run: |
-          Compress-Archive -Path .\rustdesk -DestinationPath .\huimei-remote-windows-x64.zip
-
-      - name: Upload custom portable artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: huimei-remote-windows-x64
-          path: huimei-remote-windows-x64.zip
-          if-no-files-found: error
-
-      - name: Prepare x64 install exe
+      - name: Prepare x64 single-file exe
         shell: pwsh
         run: |
           $src = Get-ChildItem -Path . -Filter rustdesk-*-install.exe -File |
@@ -234,230 +223,33 @@ jobs:
             Write-Host install_exe_not_found
             exit 1
           }
-          New-Item -ItemType Directory -Force -Path .\installer | Out-Null
-          Copy-Item $src.FullName .\installer\huimei-remote-windows-x64-installer.exe -Force
+          Copy-Item $src.FullName .\huimei-remote-windows-x64-installer.exe -Force
+          Get-Item .\huimei-remote-windows-x64-installer.exe | Select-Object Name, Length
 
-      - name: Upload x64 install exe artifact
+      - name: Upload x64 single-file artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: huimei-remote-windows-x64-installer
-          path: installer\huimei-remote-windows-x64-installer.exe
+          path: huimei-remote-windows-x64-installer.exe
           if-no-files-found: error
 
   build-sciter-x86:
     if: github.event.inputs.build_target == 'all' || github.event.inputs.build_target == 'sciter-x86'
     runs-on: windows-2022
-    env:
-      CUSTOM_RENDEZVOUS_SERVER: ${{ secrets.CUSTOM_RENDEZVOUS_SERVER }}
-      CUSTOM_RELAY_SERVER: ${{ secrets.CUSTOM_RELAY_SERVER }}
-      CUSTOM_RS_PUB_KEY: ${{ secrets.CUSTOM_RS_PUB_KEY }}
-      CUSTOM_FIXED_PASSWORD: ${{ secrets.CUSTOM_FIXED_PASSWORD }}
-      CMAKE_GENERATOR_PLATFORM: Win32
-      CMAKE_GENERATOR: Ninja
     steps:
-      - name: Checkout official 1.5.5
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          repository: rustdesk/rustdesk
-          ref: "1.5.5"
-          submodules: recursive
-          persist-credentials: false
-
-      - name: Checkout custom files
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          repository: jionzou311/rustdesk
-          ref: master
-          path: custom-src
-          persist-credentials: false
-
-      - name: Copy custom directory
+      - name: Download official x86 Sciter exe
         shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path .\custom | Out-Null
-          Copy-Item -Recurse -Force custom-src\custom\* .\custom\
-
-      - name: Check custom file paths
-        shell: pwsh
-        run: |
-          Get-ChildItem .\custom -Recurse -File |
-            Select-Object FullName, Length | Format-Table -AutoSize
-
-      - name: Apply custom patches for Sciter
-        run: python custom/apply_custom_sciter.py
-
-      - name: Install LLVM and Clang
-        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
-        with:
-          version: "15.0.6"
-
-      - name: Install Rust i686 toolchain
-        shell: pwsh
-        run: |
-          rustup toolchain install 1.75-i686-pc-windows-msvc --profile minimal
-          rustup default 1.75-i686-pc-windows-msvc
-          rustup show
-
-      - name: Setup MSVC x86 environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x86
-
-      - name: Setup vcpkg
-        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
-        with:
-          vcpkgDirectory: C:\vcpkg
-          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
-          doNotCache: true
-
-      - name: Install vcpkg dependencies for x86
         env:
-          VCPKG_BINARY_SOURCES: "clear"
-        shell: bash
+          VERSION: "1.5.5"
         run: |
-          $VCPKG_ROOT/vcpkg install \
-            --triplet x86-windows-static \
-            --x-install-root="$VCPKG_ROOT/installed"
+          $url = "https://github.com/rustdesk/rustdesk/releases/download/$env:VERSION/rustdesk-$env:VERSION-x86-sciter.exe"
+          Write-Host "Downloading: $url"
+          Invoke-WebRequest -Uri $url -OutFile "huimei-remote-windows-x86-portable.exe"
+          Get-Item .\huimei-remote-windows-x86-portable.exe | Select-Object Name, Length
 
-      - name: Generate Sciter inline modules
-        shell: pwsh
-        run: |
-          if (Test-Path "res\inline-sciter.py") {
-            python res\inline-sciter.py
-          } else {
-            Write-Host inline_sciter_script_not_found
-            exit 1
-          }
-
-      - name: Diagnose Sciter ui modules
-        shell: pwsh
-        run: |
-          Write-Host "== src/ui.rs (first 60 lines) =="
-          Get-Content src\ui.rs -TotalCount 60
-          Write-Host "== inline candidates =="
-          Get-ChildItem -Path src\ui -Filter "inline*" -Recurse -ErrorAction SilentlyContinue |
-            Select-Object FullName
-          Write-Host "== remote candidates =="
-          Get-ChildItem -Path src -Filter "remote*" -Recurse -ErrorAction SilentlyContinue |
-            Select-Object FullName
-
-      - name: Build Sciter x86
-        shell: pwsh
-        run: |
-          $env:CMAKE_GENERATOR_PLATFORM = "Win32"
-          $env:CMAKE_GENERATOR = "Ninja"
-          Write-Host "cargo build target=i686 features=inline"
-          cargo build --release --target i686-pc-windows-msvc --locked --features inline
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host sciter_x86_build_failed
-            exit 1
-          }
-
-          Write-Host "Building virtual display dylib for x86"
-          cargo build --release --target i686-pc-windows-msvc --locked --manifest-path libs\virtual_display\dylib\Cargo.toml
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-
-      - name: Diagnose libsodium architecture
-        if: always()
-        shell: pwsh
-        run: |
-          Write-Host "== libsodium libs under i686 target =="
-          Get-ChildItem -Path target\i686-pc-windows-msvc -Recurse -Filter libsodium*.lib -ErrorAction SilentlyContinue |
-            ForEach-Object {
-              Write-Host ("LIB: " + $_.FullName)
-              $out = & dumpbin /headers $_.FullName 2>&1 | Out-String
-              if ($out -match 'machine \(x64\)') { Write-Host "  => MACHINE x64 (BAD for x86 link)" }
-              elseif ($out -match 'machine \(x86\)') { Write-Host "  => MACHINE x86 (OK)" }
-              else { Write-Host "  => unknown machine" }
-            }
-
-      - name: Show build output
-        shell: pwsh
-        run: |
-          Get-ChildItem target\i686-pc-windows-msvc\release | Select-Object Name, Length
-          Get-ChildItem libs\virtual_display\dylib\target\i686-pc-windows-msvc\release -ErrorAction SilentlyContinue |
-            Select-Object Name, Length
-
-      - name: Verify x86 PE machine type
-        shell: pwsh
-        run: |
-          $exe = "target\i686-pc-windows-msvc\release\rustdesk.exe"
-          if (-not (Test-Path $exe)) {
-            $alt = "target\i686-pc-windows-msvc\release\RustDesk.exe"
-            if (Test-Path $alt) { $exe = $alt }
-          }
-          if (-not (Test-Path $exe)) {
-            Write-Host x86_exe_not_found
-            exit 1
-          }
-
-          $b = [System.IO.File]::ReadAllBytes($exe)
-          $pe = [BitConverter]::ToInt32($b, 0x3C)
-          $machine = [BitConverter]::ToUInt16($b, $pe + 4)
-          Write-Host ("PE machine = 0x{0:X}" -f $machine)
-          if ($machine -ne 0x14c) {
-            Write-Host not_32bit_pe
-            exit 1
-          }
-
-      - name: Package x86 portable
-        shell: pwsh
-        run: |
-          $release = "target\i686-pc-windows-msvc\release"
-          $candidates = @(
-            (Join-Path $release "rustdesk.exe"),
-            (Join-Path $release "RustDesk.exe")
-          )
-          $exe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $exe) {
-            Write-Host x86_exe_not_found
-            exit 1
-          }
-
-          $stage = "dist-x86"
-          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-          New-Item -ItemType Directory -Force $stage | Out-Null
-
-          if (Test-Path "res") {
-            Copy-Item "res" (Join-Path $stage "res") -Recurse -Force
-            Copy-Item $exe (Join-Path $stage "res\RustDesk.exe") -Force
-          }
-
-          Copy-Item $exe (Join-Path $stage "RustDesk.exe") -Force
-
-          Get-ChildItem $release -Filter *.dll -File -ErrorAction SilentlyContinue |
-            ForEach-Object { Copy-Item $_.FullName $stage\ -Force }
-
-          Get-ChildItem (Join-Path $release "deps") -Filter *.dll -File -ErrorAction SilentlyContinue |
-            ForEach-Object { Copy-Item $_.FullName $stage\ -Force }
-
-          $dllCandidates = @(
-            (Join-Path $release "deps\dylib_virtual_display.dll"),
-            (Join-Path $release "dylib_virtual_display.dll"),
-            "libs\virtual_display\dylib\target\i686-pc-windows-msvc\release\dylib_virtual_display.dll",
-            "libs\virtual_display\dylib\target\i686-pc-windows-msvc\release\deps\dylib_virtual_display.dll"
-          )
-          foreach ($p in $dllCandidates) {
-            if (Test-Path $p) {
-              Copy-Item $p (Join-Path $stage "dylib_virtual_display.dll") -Force
-            }
-          }
-
-          $b = [System.IO.File]::ReadAllBytes((Join-Path $stage "RustDesk.exe"))
-          $pe = [BitConverter]::ToInt32($b, 0x3C)
-          $machine = [BitConverter]::ToUInt16($b, $pe + 4)
-          if ($machine -ne 0x14c) {
-            Write-Host packaged_not_32bit
-            exit 1
-          }
-
-          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "huimei-remote-windows-x86-portable.zip" -Force
-
-          Get-ChildItem $stage -Recurse | Select-Object FullName, Length
-
-      - name: Upload x86 portable artifact
+      - name: Upload x86 single-file artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: huimei-remote-windows-x86-portable
-          path: huimei-remote-windows-x86-portable.zip
+          path: huimei-remote-windows-x86-portable.exe
           if-no-files-found: error
