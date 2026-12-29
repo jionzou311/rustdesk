@@ -252,6 +252,8 @@ jobs:
       CUSTOM_RELAY_SERVER: ${{ secrets.CUSTOM_RELAY_SERVER }}
       CUSTOM_RS_PUB_KEY: ${{ secrets.CUSTOM_RS_PUB_KEY }}
       CUSTOM_FIXED_PASSWORD: ${{ secrets.CUSTOM_FIXED_PASSWORD }}
+      CMAKE_GENERATOR_PLATFORM: Win32
+      CMAKE_GENERATOR: Ninja
     steps:
       - name: Checkout official 1.5.5
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -342,6 +344,9 @@ jobs:
       - name: Build Sciter x86
         shell: pwsh
         run: |
+          $env:CMAKE_GENERATOR_PLATFORM = "Win32"
+          $env:CMAKE_GENERATOR = "Ninja"
+          Write-Host "cargo build target=i686 features=inline"
           cargo build --release --target i686-pc-windows-msvc --locked --features inline
           if ($LASTEXITCODE -ne 0) {
             Write-Host sciter_x86_build_failed
@@ -351,6 +356,20 @@ jobs:
           Write-Host "Building virtual display dylib for x86"
           cargo build --release --target i686-pc-windows-msvc --locked --manifest-path libs\virtual_display\dylib\Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Diagnose libsodium architecture
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Host "== libsodium libs under i686 target =="
+          Get-ChildItem -Path target\i686-pc-windows-msvc -Recurse -Filter libsodium*.lib -ErrorAction SilentlyContinue |
+            ForEach-Object {
+              Write-Host ("LIB: " + $_.FullName)
+              $out = & dumpbin /headers $_.FullName 2>&1 | Out-String
+              if ($out -match 'machine \(x64\)') { Write-Host "  => MACHINE x64 (BAD for x86 link)" }
+              elseif ($out -match 'machine \(x86\)') { Write-Host "  => MACHINE x86 (OK)" }
+              else { Write-Host "  => unknown machine" }
+            }
 
       - name: Show build output
         shell: pwsh
