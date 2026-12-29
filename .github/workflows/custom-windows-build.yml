@@ -317,36 +317,34 @@ jobs:
             --triplet x86-windows-static \
             --x-install-root="$VCPKG_ROOT/installed"
 
+      - name: Generate Sciter inline modules
+        shell: pwsh
+        run: |
+          if (Test-Path "res\inline-sciter.py") {
+            python res\inline-sciter.py
+          } else {
+            Write-Host inline_sciter_script_not_found
+            exit 1
+          }
+
+      - name: Diagnose Sciter ui modules
+        shell: pwsh
+        run: |
+          Write-Host "== src/ui.rs (first 60 lines) =="
+          Get-Content src\ui.rs -TotalCount 60
+          Write-Host "== inline candidates =="
+          Get-ChildItem -Path src\ui -Filter "inline*" -Recurse -ErrorAction SilentlyContinue |
+            Select-Object FullName
+          Write-Host "== remote candidates =="
+          Get-ChildItem -Path src -Filter "remote*" -Recurse -ErrorAction SilentlyContinue |
+            Select-Object FullName
+
       - name: Build Sciter x86
         shell: pwsh
         run: |
-          Write-Host "Inline module candidates:"
-          Get-ChildItem -Path src\ui -Filter "inline*" -Recurse -ErrorAction SilentlyContinue |
-            Select-Object FullName
-
-          Write-Host "Trying x86 build without --features inline"
-          cargo build --release --target i686-pc-windows-msvc --locked
-
+          cargo build --release --target i686-pc-windows-msvc --locked --features inline
           if ($LASTEXITCODE -ne 0) {
-            Write-Host "First build failed. Checking for missing src/ui/inline.rs"
-            $uiPath = "src\ui.rs"
-            $patched = $false
-            if (Test-Path $uiPath) {
-              $ui = Get-Content -Path $uiPath -Raw
-              if ($ui -match '(?m)^\s*pub mod inline;\s*$') {
-                Write-Host "Commenting out pub mod inline; and retrying"
-                $new = $ui -replace '(?m)^(\s*)pub mod inline;\s*$', '$1// disabled: src/ui/inline.rs missing for x86 build'
-                Set-Content -Path $uiPath -Value $new -Encoding UTF8
-                $patched = $true
-              }
-            }
-            if ($patched) {
-              cargo build --release --target i686-pc-windows-msvc --locked
-            }
-          }
-
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "Sciter x86 build failed"
+            Write-Host sciter_x86_build_failed
             exit 1
           }
 
